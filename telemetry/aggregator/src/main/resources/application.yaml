@@ -1,0 +1,21 @@
+spring:
+  application:
+    name: aggregator
+
+aggregator:
+  kafka:
+    input-topic: telemetry.sensors.v1
+    output-topic: telemetry.snapshots.v1
+    poll-timeout: 1s
+
+    consumer:
+      "[bootstrap.servers]": localhost:9092
+      "[group.id]": aggregator
+      "[auto.offset.reset]": earliest
+      "[enable.auto.commit]": false
+      "[max.poll.records]": 100
+
+    producer:
+      "[bootstrap.servers]": localhost:9092
+      "[acks]": all
+      "[enable.idempotence]": true
