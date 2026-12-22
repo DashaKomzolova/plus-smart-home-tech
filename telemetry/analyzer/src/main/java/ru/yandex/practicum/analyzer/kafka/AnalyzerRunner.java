@@ -23,12 +23,14 @@ public class AnalyzerRunner {
     private final Thread snapshotsThread;
 
     public AnalyzerRunner(KafkaSettings config, HubEventService hubService,
-                          SnapshotService snapshotService, HubRouterClient client) {
+                          SnapshotService snapshotService, HubRouterClient client,
+                          HubEventBarrier hubEventBarrier) {
         hubs = new KafkaEventProcessor<>(config.hubsTopic(), config.hubs(), config.pollTimeout(),
                 new HubEventDeserializer(), hubService::handle);
         snapshots = new KafkaEventProcessor<>(config.snapshotsTopic(), config.snapshots(), config.pollTimeout(),
                 new SensorsSnapshotDeserializer(),
-                snapshot -> snapshotService.findActions(snapshot).forEach(client::send));
+                snapshot -> snapshotService.findActions(snapshot).forEach(client::send),
+                hubEventBarrier::awaitHubEvents);
         hubsThread = new Thread(hubs, "analyzer-hubs");
         snapshotsThread = new Thread(snapshots, "analyzer-snapshots");
     }

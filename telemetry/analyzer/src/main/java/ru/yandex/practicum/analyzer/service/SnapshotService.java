@@ -2,6 +2,7 @@ package ru.yandex.practicum.analyzer.service;
 
 import com.google.protobuf.Timestamp;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,6 +21,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class SnapshotService {
@@ -30,6 +32,8 @@ public class SnapshotService {
     public List<DeviceActionRequest> findActions(SensorsSnapshotAvro snapshot) {
         String hubId = snapshot.getHubId();
         List<Scenario> hubScenarios = scenarios.findByHubId(hubId);
+        log.info("Processing snapshot: hub={}, timestamp={}, scenarios={}",
+                hubId, snapshot.getTimestamp(), hubScenarios.size());
         if (hubScenarios.isEmpty()) return List.of();
 
         Map<Long, List<ConditionRow>> conditionsByScenario = links.findConditionsByHubId(hubId);
@@ -38,18 +42,22 @@ public class SnapshotService {
         List<DeviceActionRequest> requests = new ArrayList<>();
         for (Scenario scenario : hubScenarios) {
             List<ConditionRow> conditions = conditionsByScenario.getOrDefault(scenario.getId(), List.of());
-            if (!conditions.isEmpty() && conditions.stream().allMatch(c -> matches(c, snapshot))) {
+            boolean matched = !conditions.isEmpty() && conditions.stream().allMatch(c -> matches(c, snapshot));
+            log.info("Scenario check: hub={}, name={}, matched={}", hubId, scenario.getName(), matched);
+            if (matched) {
                 for (ActionRow action : actionsByScenario.getOrDefault(scenario.getId(), List.of())) {
                     requests.add(toRequest(hubId, scenario.getName(), action, snapshot.getTimestamp()));
                 }
             }
         }
+        log.info("Snapshot hub={}: sending {} actions", hubId, requests.size());
         return requests;
     }
 
     private boolean matches(ConditionRow condition, SensorsSnapshotAvro snapshot) {
         SensorStateAvro state = snapshot.getSensorsState().get(condition.sensorId());
         if (state == null || condition.value() == null) {
+            log.debug("Missing state or value for condition {}", condition);
             return false;
         }
 
@@ -70,6 +78,8 @@ public class SnapshotService {
             return false;
         }
 
+        log.debug("Condition: sensor={}, type={}, actual={}, operation={}, expected={}",
+                condition.sensorId(), condition.type(), actual, condition.operation(), condition.value());
         int comparison = Integer.compare(actual, condition.value());
         return switch (condition.operation()) {
             case EQUALS -> comparison == 0;

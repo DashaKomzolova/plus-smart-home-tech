@@ -1,6 +1,7 @@
 package ru.yandex.practicum.analyzer.service;
 
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.yandex.practicum.analyzer.model.Action;
@@ -19,6 +20,7 @@ import java.util.stream.Stream;
 
 import ru.yandex.practicum.analyzer.repository.ScenarioLinkRepository.LinkRow;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class HubEventService {
@@ -31,7 +33,10 @@ public class HubEventService {
     @Transactional
     public void handle(HubEventAvro event) {
         String hubId = event.getHubId();
-        switch (event.getPayload()) {
+        Object payload = event.getPayload();
+        log.info("Processing hub event: hub={}, timestamp={}, payload={}",
+                hubId, event.getTimestamp(), payload == null ? null : payload.getClass().getSimpleName());
+        switch (payload) {
             case DeviceAddedEventAvro added -> addDevice(hubId, added.getId());
             case DeviceRemovedEventAvro removed -> removeDevice(hubId, removed.getId());
             case ScenarioAddedEventAvro added -> saveScenario(hubId, added);
@@ -103,6 +108,8 @@ public class HubEventService {
             actionLinks.add(new LinkRow(actionEvents.get(i).getSensorId(), savedActions.get(i).getId()));
         }
         links.linkActions(scenario.getId(), actionLinks);
+        log.info("Scenario saved: hub={}, name={}, conditions={}, actions={}",
+                hubId, event.getName(), conditionEvents.size(), actionEvents.size());
     }
 
     private Integer integerValue(Object value) {

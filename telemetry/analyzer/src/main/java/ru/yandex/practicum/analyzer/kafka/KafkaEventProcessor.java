@@ -25,18 +25,26 @@ public class KafkaEventProcessor<T extends SpecificRecordBase> implements Runnab
     private final Duration pollTimeout;
     private final Deserializer<T> deserializer;
     private final Consumer<T> handler;
+    private final Consumer<org.apache.kafka.clients.consumer.Consumer<String, T>> beforeBatch;
 
     private volatile boolean running = true;
     private volatile KafkaConsumer<String, T> consumer;
 
     public KafkaEventProcessor(String topic, Map<String, String> config, Duration pollTimeout,
                                Deserializer<T> deserializer, Consumer<T> handler) {
+        this(topic, config, pollTimeout, deserializer, handler, consumer -> {});
+    }
+
+    public KafkaEventProcessor(String topic, Map<String, String> config, Duration pollTimeout,
+                               Deserializer<T> deserializer, Consumer<T> handler,
+                               Consumer<org.apache.kafka.clients.consumer.Consumer<String, T>> beforeBatch) {
         this.topic = topic;
         this.config.putAll(config);
         this.config.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false);
         this.pollTimeout = pollTimeout;
         this.deserializer = deserializer;
         this.handler = handler;
+        this.beforeBatch = beforeBatch;
     }
 
     @Override
@@ -66,6 +74,8 @@ public class KafkaEventProcessor<T extends SpecificRecordBase> implements Runnab
     // Commit only the offsets of records handled successfully, once per poll.
     void processBatch(org.apache.kafka.clients.consumer.Consumer<String, T> kafkaConsumer,
                       ConsumerRecords<String, T> records) {
+        if (!running || records.isEmpty()) return;
+        beforeBatch.accept(kafkaConsumer);
         Map<TopicPartition, OffsetAndMetadata> offsets = new HashMap<>();
         for (var record : records) {
             if (!running) break;
@@ -75,6 +85,7 @@ public class KafkaEventProcessor<T extends SpecificRecordBase> implements Runnab
         }
         if (!offsets.isEmpty()) {
             kafkaConsumer.commitSync(offsets);
+            log.debug("Committed {} offsets: {}", topic, offsets);
         }
     }
 
