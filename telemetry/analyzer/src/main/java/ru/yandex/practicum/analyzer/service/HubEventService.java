@@ -1,7 +1,6 @@
 package ru.yandex.practicum.analyzer.service;
 
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.yandex.practicum.analyzer.model.Action;
@@ -11,7 +10,15 @@ import ru.yandex.practicum.analyzer.model.Sensor;
 import ru.yandex.practicum.analyzer.repository.*;
 import ru.yandex.practicum.kafka.telemetry.event.*;
 
-@Slf4j
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+
+import ru.yandex.practicum.analyzer.repository.ScenarioLinkRepository.LinkRow;
+
 @Service
 @RequiredArgsConstructor
 public class HubEventService {
@@ -39,42 +46,63 @@ public class HubEventService {
         if (existing.isEmpty()) {
             sensors.save(new Sensor(sensorId, hubId));
         } else if (!hubId.equals(existing.get().getHubId())) {
-            log.warn("Sensor {} already belongs to another hub", sensorId);
+            throw new IllegalStateException("Sensor " + sensorId + " already belongs to another hub");
         }
     }
 
     private void removeDevice(String hubId, String sensorId) {
         sensors.findByIdAndHubId(sensorId, hubId).ifPresent(sensor -> {
-            for (Long scenarioId : links.findScenarioIdsForSensor(sensorId)) {
-                scenarios.findById(scenarioId).ifPresent(this::deleteScenario);
+            List<Long> scenarioIds = links.findScenarioIdsForSensor(sensorId);
+            if (!scenarioIds.isEmpty()) {
+                links.clearScenarios(scenarioIds);
+                scenarios.deleteAllByIdInBatch(scenarioIds);
             }
             sensors.delete(sensor);
         });
     }
 
     private void saveScenario(String hubId, ScenarioAddedEventAvro event) {
-        boolean validConditions = event.getConditions().stream()
-                .allMatch(c -> sensors.findByIdAndHubId(c.getSensorId(), hubId).isPresent());
-        boolean validActions = event.getActions().stream()
-                .allMatch(a -> sensors.findByIdAndHubId(a.getSensorId(), hubId).isPresent());
-        if (!validConditions || !validActions) {
-            log.warn("Scenario {} refers to an unknown sensor of hub {}", event.getName(), hubId);
-            return;
+        List<ScenarioConditionAvro> conditionEvents = event.getConditions();
+        List<DeviceActionAvro> actionEvents = event.getActions();
+        Set<String> requiredSensors = Stream.concat(
+                        conditionEvents.stream().map(ScenarioConditionAvro::getSensorId),
+                        actionEvents.stream().map(DeviceActionAvro::getSensorId))
+                .collect(Collectors.toSet());
+
+        if (!requiredSensors.isEmpty()) {
+            Set<String> existingSensors = sensors.findAllByHubIdAndIdIn(hubId, requiredSensors).stream()
+                    .map(Sensor::getId)
+                    .collect(Collectors.toSet());
+            if (!existingSensors.containsAll(requiredSensors)) {
+                Set<String> missing = new HashSet<>(requiredSensors);
+                missing.removeAll(existingSensors);
+                throw new IllegalArgumentException("Scenario " + event.getName()
+                        + " refers to unknown sensors of hub " + hubId + ": " + missing);
+            }
         }
 
         Scenario scenario = scenarios.findByHubIdAndName(hubId, event.getName())
                 .orElseGet(() -> scenarios.saveAndFlush(new Scenario(hubId, event.getName())));
 
-        links.clearScenario(scenario.getId());
-        for (ScenarioConditionAvro c : event.getConditions()) {
-            Condition condition = conditions.saveAndFlush(new Condition(
-                    c.getType(), c.getOperation(), integerValue(c.getValue())));
-            links.linkCondition(scenario.getId(), c.getSensorId(), condition.getId());
+        links.clearScenarios(List.of(scenario.getId()));
+
+        List<Condition> savedConditions = conditions.saveAllAndFlush(conditionEvents.stream()
+                .map(c -> new Condition(c.getType(), c.getOperation(), integerValue(c.getValue())))
+                .toList());
+        List<LinkRow> conditionLinks = new ArrayList<>();
+        for (int i = 0; i < savedConditions.size(); i++) {
+            conditionLinks.add(new LinkRow(conditionEvents.get(i).getSensorId(), savedConditions.get(i).getId()));
         }
-        for (DeviceActionAvro a : event.getActions()) {
-            Action action = actions.saveAndFlush(new Action(a.getType(), integerValue(a.getValue())));
-            links.linkAction(scenario.getId(), a.getSensorId(), action.getId());
+        links.linkConditions(scenario.getId(), conditionLinks);
+
+        List<Action> savedActions = actions.saveAllAndFlush(actionEvents.stream()
+                .map(a -> new Action(a.getType(), integerValue(a.getValue())))
+                .toList());
+        List<LinkRow> actionLinks = new ArrayList<>();
+        for (int i = 0; i < savedActions.size(); i++) {
+            actionLinks.add(new LinkRow(actionEvents.get(i).getSensorId(), savedActions.get(i).getId()));
         }
+        links.linkActions(scenario.getId(), actionLinks);
     }
 
     private Integer integerValue(Object value) {
@@ -87,7 +115,7 @@ public class HubEventService {
     }
 
     private void deleteScenario(Scenario scenario) {
-        links.clearScenario(scenario.getId());
+        links.clearScenarios(List.of(scenario.getId()));
         scenarios.delete(scenario);
     }
 }

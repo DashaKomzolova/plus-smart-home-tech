@@ -3,6 +3,7 @@ package ru.yandex.practicum.analyzer.service;
 import com.google.protobuf.Timestamp;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import ru.yandex.practicum.analyzer.model.Scenario;
 import ru.yandex.practicum.analyzer.repository.ScenarioLinkRepository;
@@ -17,6 +18,7 @@ import ru.yandex.practicum.kafka.telemetry.event.*;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 @Service
 @RequiredArgsConstructor
@@ -24,14 +26,21 @@ public class SnapshotService {
     private final ScenarioRepository scenarios;
     private final ScenarioLinkRepository links;
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public List<DeviceActionRequest> findActions(SensorsSnapshotAvro snapshot) {
+        String hubId = snapshot.getHubId();
+        List<Scenario> hubScenarios = scenarios.findByHubId(hubId);
+        if (hubScenarios.isEmpty()) return List.of();
+
+        Map<Long, List<ConditionRow>> conditionsByScenario = links.findConditionsByHubId(hubId);
+        Map<Long, List<ActionRow>> actionsByScenario = links.findActionsByHubId(hubId);
+
         List<DeviceActionRequest> requests = new ArrayList<>();
-        for (Scenario scenario : scenarios.findByHubId(snapshot.getHubId())) {
-            List<ConditionRow> conditions = links.findConditions(scenario.getId());
+        for (Scenario scenario : hubScenarios) {
+            List<ConditionRow> conditions = conditionsByScenario.getOrDefault(scenario.getId(), List.of());
             if (!conditions.isEmpty() && conditions.stream().allMatch(c -> matches(c, snapshot))) {
-                for (ActionRow action : links.findActions(scenario.getId())) {
-                    requests.add(toRequest(snapshot.getHubId(), scenario.getName(), action));
+                for (ActionRow action : actionsByScenario.getOrDefault(scenario.getId(), List.of())) {
+                    requests.add(toRequest(hubId, scenario.getName(), action, snapshot.getTimestamp()));
                 }
             }
         }
@@ -69,7 +78,8 @@ public class SnapshotService {
         };
     }
 
-    private DeviceActionRequest toRequest(String hubId, String scenarioName, ActionRow action) {
+    private DeviceActionRequest toRequest(String hubId, String scenarioName, ActionRow action,
+                                          Instant eventTime) {
         DeviceActionProto.Builder builder = DeviceActionProto.newBuilder()
                 .setSensorId(action.sensorId())
                 .setType(ActionTypeProto.valueOf(action.type().name()));
@@ -77,10 +87,9 @@ public class SnapshotService {
             builder.setValue(action.value());
         }
 
-        Instant now = Instant.now();
         Timestamp timestamp = Timestamp.newBuilder()
-                .setSeconds(now.getEpochSecond())
-                .setNanos(now.getNano())
+                .setSeconds(eventTime.getEpochSecond())
+                .setNanos(eventTime.getNano())
                 .build();
 
         return DeviceActionRequest.newBuilder()
