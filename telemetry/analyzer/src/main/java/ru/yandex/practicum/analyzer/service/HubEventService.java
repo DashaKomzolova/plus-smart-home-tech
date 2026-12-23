@@ -51,7 +51,7 @@ public class HubEventService {
         if (existing.isEmpty()) {
             sensors.save(new Sensor(sensorId, hubId));
         } else if (!hubId.equals(existing.get().getHubId())) {
-            throw new IllegalStateException("Sensor " + sensorId + " already belongs to another hub");
+            throw new IllegalArgumentException("Sensor " + sensorId + " already belongs to another hub");
         }
     }
 
@@ -87,11 +87,11 @@ public class HubEventService {
         }
 
         Scenario scenario = scenarios.findByHubIdAndName(hubId, event.getName())
-                .orElseGet(() -> scenarios.saveAndFlush(new Scenario(hubId, event.getName())));
+                .orElseGet(() -> scenarios.save(new Scenario(hubId, event.getName())));
 
         links.clearScenarios(List.of(scenario.getId()));
 
-        List<Condition> savedConditions = conditions.saveAllAndFlush(conditionEvents.stream()
+        List<Condition> savedConditions = conditions.saveAll(conditionEvents.stream()
                 .map(c -> new Condition(c.getType(), c.getOperation(), integerValue(c.getValue())))
                 .toList());
         List<LinkRow> conditionLinks = new ArrayList<>();
@@ -100,7 +100,7 @@ public class HubEventService {
         }
         links.linkConditions(scenario.getId(), conditionLinks);
 
-        List<Action> savedActions = actions.saveAllAndFlush(actionEvents.stream()
+        List<Action> savedActions = actions.saveAll(actionEvents.stream()
                 .map(a -> new Action(a.getType(), integerValue(a.getValue())))
                 .toList());
         List<LinkRow> actionLinks = new ArrayList<>();
