@@ -2,59 +2,78 @@ package ru.yandex.practicum.collector.mapper;
 
 import org.apache.avro.specific.SpecificRecordBase;
 import org.springframework.stereotype.Component;
-import ru.yandex.practicum.collector.model.sensor.*;
+import ru.yandex.practicum.grpc.telemetry.event.*;
 import ru.yandex.practicum.kafka.telemetry.event.*;
+
+import java.time.Instant;
 
 @Component
 public class SensorEventMapper {
 
-    public SensorEventAvro toAvro(SensorEvent event) {
+    public SensorEventAvro toAvro(SensorEventProto event) {
 
-        SpecificRecordBase payload = switch (event) {
+        Instant timestamp = Instant.ofEpochSecond(
+                event.getTimestamp().getSeconds(),
+                event.getTimestamp().getNanos()
+        );
 
-            case ClimateSensorEvent e ->
-                    ClimateSensorAvro.newBuilder()
-                            .setTemperatureC(e.getTemperatureC())
-                            .setHumidity(e.getHumidity())
-                            .setCo2Level(e.getCo2Level())
-                            .build();
+        SpecificRecordBase payload = switch (event.getPayloadCase()) {
 
-            case LightSensorEvent e ->
-                    LightSensorAvro.newBuilder()
-                            .setLinkQuality(e.getLinkQuality())
-                            .setLuminosity(e.getLuminosity())
-                            .build();
+            case MOTION_SENSOR -> {
+                var sensor = event.getMotionSensor();
 
-            case MotionSensorEvent e ->
-                    MotionSensorAvro.newBuilder()
-                            .setLinkQuality(e.getLinkQuality())
-                            .setMotion(e.getMotion())
-                            .setVoltage(e.getVoltage())
-                            .build();
+                yield MotionSensorAvro.newBuilder()
+                        .setLinkQuality(sensor.getLinkQuality())
+                        .setMotion(sensor.getMotion())
+                        .setVoltage(sensor.getVoltage())
+                        .build();
+            }
 
-            case SwitchSensorEvent e ->
+            case TEMPERATURE_SENSOR -> {
+                var sensor = event.getTemperatureSensor();
+
+                yield TemperatureSensorAvro.newBuilder()
+                        .setId(event.getId())
+                        .setHubId(event.getHubId())
+                        .setTimestamp(timestamp)
+                        .setTemperatureC(sensor.getTemperatureC())
+                        .setTemperatureF(sensor.getTemperatureF())
+                        .build();
+            }
+
+            case LIGHT_SENSOR -> {
+                var sensor = event.getLightSensor();
+
+                yield LightSensorAvro.newBuilder()
+                        .setLinkQuality(sensor.getLinkQuality())
+                        .setLuminosity(sensor.getLuminosity())
+                        .build();
+            }
+
+            case CLIMATE_SENSOR -> {
+                var sensor = event.getClimateSensor();
+
+                yield ClimateSensorAvro.newBuilder()
+                        .setTemperatureC(sensor.getTemperatureC())
+                        .setHumidity(sensor.getHumidity())
+                        .setCo2Level(sensor.getCo2Level())
+                        .build();
+            }
+
+            case SWITCH_SENSOR ->
                     SwitchSensorAvro.newBuilder()
-                            .setState(e.getState())
-                            .build();
-
-            case TemperatureSensorEvent e ->
-                    TemperatureSensorAvro.newBuilder()
-                            .setId(e.getId())
-                            .setHubId(e.getHubId())
-                            .setTimestamp(e.getTimestamp())
-                            .setTemperatureC(e.getTemperatureC())
-                            .setTemperatureF(e.getTemperatureF())
+                            .setState(event.getSwitchSensor().getState())
                             .build();
 
             default -> throw new IllegalArgumentException(
-                    "Unknown sensor event: " + event.getType()
+                    "Unknown sensor event: " + event.getPayloadCase()
             );
         };
 
         return SensorEventAvro.newBuilder()
                 .setId(event.getId())
                 .setHubId(event.getHubId())
-                .setTimestamp(event.getTimestamp())
+                .setTimestamp(timestamp)
                 .setPayload(payload)
                 .build();
     }

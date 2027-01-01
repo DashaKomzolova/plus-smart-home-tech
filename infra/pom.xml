@@ -9,6 +9,11 @@
         <version>1.0-SNAPSHOT</version>
     </parent>
 
+    <modules>
+        <module>config-server</module>
+        <module>discovery-server</module>
+    </modules>
+
     <artifactId>infra</artifactId>
     <packaging>pom</packaging>
 
